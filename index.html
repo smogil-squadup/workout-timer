@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=600, height=600, initial-scale=1.0, user-scalable=no" />
+    <meta name="mrbd-web-app-capable" content="yes" />
+    <meta name="description" content="Workout timer: pinch to start and stop." />
+    <title>Workout timer</title>
+    <link rel="icon" href="data:," />
+    <style>
+      /* Additive display: black is transparent, so only the digits show. */
+      html, body {
+        margin: 0; width: 100%; height: 100%; overflow: hidden;
+        background: #000; color: #fff; cursor: none;
+        font: 600 24px/1.3 system-ui, sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+      #state { font-size: 30px; letter-spacing: 0.08em; color: #9a9a9a; }
+      #time { font-size: 150px; line-height: 1; font-weight: 700; }
+      #time small { font-size: 0.45em; color: #9a9a9a; }
+      #hint { font-size: 22px; color: #9a9a9a; text-align: center; }
+      #last { position: fixed; bottom: 14px; left: 0; right: 0; text-align: center; font-size: 16px; color: #666; }
+      body.running #state { color: #6f6; }
+      body.running #time { color: #6f6; }
+    </style>
+  </head>
+  <body>
+    <div id="state">READY</div>
+    <div id="time">0:00<small>.0</small></div>
+    <div id="hint"></div>
+    <div id="last"></div>
+    <script>
+      // The glasses deliver an index pinch as an Enter keydown and swipes as arrow keys (see Farsight's
+      // shared/protocol.ts). Back (believed to be the middle-finger pinch) never reaches the page as a key:
+      // the glasses call history.back() when there is an entry to go back to. So a running or stopped timer
+      // keeps one history entry, and going back over it is the reset.
+      const KEY = "workout-timer";
+      const TOGGLE_LOCKOUT_MS = 300; // the same pinch can arrive more than once
+      const stateEl = document.getElementById("state");
+      const timeEl = document.getElementById("time");
+      const hintEl = document.getElementById("hint");
+      const lastEl = document.getElementById("last");
+
+      // Elapsed time is worked out from the clock, and saved, so a sleeping display or a reload loses nothing.
+      let timer = { running: false, startedAt: 0, banked: 0 };
+      try { timer = { ...timer, ...JSON.parse(localStorage.getItem(KEY)) }; } catch {}
+      const save = () => { try { localStorage.setItem(KEY, JSON.stringify(timer)); } catch {} };
+      const elapsed = () => timer.banked + (timer.running ? Date.now() - timer.startedAt : 0);
+
+      function draw() {
+        const ms = Math.max(0, elapsed());
+        const total = Math.floor(ms / 1000);
+        const h = Math.floor(total / 3600);
+        const m = Math.floor(total / 60) % 60;
+        const s = String(total % 60).padStart(2, "0");
+        const main = h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+        timeEl.innerHTML = `${main}<small>.${Math.floor(ms / 100) % 10}</small>`;
+        timeEl.style.fontSize = h ? "110px" : "";
+        document.body.classList.toggle("running", timer.running);
+        stateEl.textContent = timer.running ? "RUNNING" : ms ? "STOPPED" : "READY";
+        hintEl.textContent = timer.running ? "Pinch to stop" : ms ? "Pinch to resume · middle pinch or swipe left to reset" : "Pinch to start";
+      }
+
+      let lastToggleAt = -Infinity;
+      function toggle() {
+        if (performance.now() - lastToggleAt < TOGGLE_LOCKOUT_MS) return;
+        lastToggleAt = performance.now();
+        if (timer.running) {
+          timer.banked = elapsed();
+          timer.running = false;
+        } else {
+          timer.startedAt = Date.now();
+          timer.running = true;
+        }
+        // Made on a pinch, not at load: Back skips entries that were added without the wearer doing anything.
+        if (!history.state?.armed) history.pushState({ armed: true }, "");
+        save();
+        draw();
+      }
+
+      function reset() {
+        timer = { running: false, startedAt: 0, banked: 0 };
+        save();
+        draw();
+      }
+
+      function note(text) { lastEl.textContent = `last input: ${text}`; }
+
+      addEventListener("keydown", (event) => {
+        note(event.key);
+        if (event.key === "Enter") {
+          event.preventDefault();
+          if (!event.repeat) toggle();
+        } else if (event.key === "Escape" || event.key === "Backspace") {
+          event.preventDefault();
+          reset();
+        } else if (event.key === "ArrowLeft") {
+          // A swipe is easy to make by accident mid-set, so it resets only a stopped timer.
+          event.preventDefault();
+          if (!timer.running) reset();
+        }
+      });
+      // Outside the glasses (a phone or a laptop), a tap or click is the pinch.
+      addEventListener("click", () => { note("click"); toggle(); });
+      // Back over the entry made by the first pinch. With the timer at zero there is no entry, so Back
+      // opens the glasses' own menu as usual and the app can still be left.
+      addEventListener("popstate", () => { note("back"); reset(); });
+
+      // A timer restored from an earlier visit has no entry to go back over until the next pinch.
+      draw();
+      setInterval(draw, 100);
+      addEventListener("visibilitychange", draw);
+    </script>
+  </body>
+</html>
